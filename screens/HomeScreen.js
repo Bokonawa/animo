@@ -1,87 +1,242 @@
 import { View, Text, StyleSheet, Button,  VirtualizedList, ScrollView, StatusBar, Image, Pressable, TouchableOpacity, Modal} from "react-native";
 import {SafeAreaView, SafeAreaProvider} from 'react-native-safe-area-context';
 import React, { useState, useEffect } from 'react';
-import postList from '../data.json';
 import { colors } from '../colors';
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export default function HomeScreen( {navigation}){
-    const [post,setpost] = useState({})
-    const [postStatuses, setPostStatuses] = useState({})
+    const [post,setpost] = useState([])
+    const [role,setRole] = useState()
     const [dropdownVisible, setDropdownVisible] = useState(null)
+    const [modelConfirmation, setmodelConfirmation] = useState(false)
+    const [postdelete,setpostdelete] = useState(0);
+    const [instructtion,setInstruction] = useState(true);
     const get_post = async() =>{
         try{
-            const response = await fetch('http://192.168.82.213:5000/api',{
+            const response = await fetch('https://thesisprojectbackendserver-production.up.railway.app/api',{
                 method:'GET',
             });
-            const json = response.json();
+            const json = await response.json();
             setpost(json);
             
         }catch(error){
             console.log(error)
         }
     }
+    const logout = async() =>{
+        await AsyncStorage.removeItem("jwt")
+        await AsyncStorage.removeItem("role")
+        navigation.navigate("LogIn")
+    }
 
     useEffect(()=>{
         get_post();
-        // Initialize post statuses with current values from data.json
-        const initialStatuses = {};
-        postList.forEach(post => {
-            initialStatuses[post.id] = post.Status;
-        });
-        setPostStatuses(initialStatuses);
+        //Need to include the if else checking if the account is admin or student
+        const fetchrole = async () =>{
+            setRole(await AsyncStorage.getItem("role"))
+        }
+        fetchrole()
     },[])
 
-    const handleStatusChange = (postId, newStatus) => {
-        setPostStatuses(prev => ({
-            ...prev,
-            [postId]: newStatus
-        }));
+    const handleStatusChange = async(postId, newStatus) => {
+        try{
+            const response = await fetch('https://thesisprojectbackendserver-production.up.railway.app/api/statuschange',{
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    status: newStatus,
+                    id: postId,
+                })
+            })
+            const json = await response.json()
+            console.log(json);
+            get_post();
+        }catch(error){
+            console.log(error);
+        }
         setDropdownVisible(null);
+
+    };
+
+    const deleting_post = async (postId, confirm) => {
+        if (!confirm) {
+            setmodelConfirmation(false);
+            return;
+        }
+
+        try {
+            const response = await fetch('https://thesisprojectbackendserver-production.up.railway.app/api/delete_post', {
+                method: 'DELETE',
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({id:postId}),
+            });
+
+            // Check if response is JSON
+            const text = await response.text(); // get raw text
+            try {
+                const json = JSON.parse(text);
+                console.log(json);
+            } catch {
+                console.log("Server returned non-JSON:", text);
+            }
+
+        } catch (error) {
+            console.log("Fetch error:", error);
+        }
+
+        setmodelConfirmation(false);
+        get_post();
     };
 
     const toggleDropdown = (postId) => {
         setDropdownVisible(dropdownVisible === postId ? null : postId);
     };
+
+    const maplocation = (postId,latitude,longitude) =>{
+        navigation.navigate("Map", { 
+            mode: 'viewing' ,
+            postLocation: {latitude: latitude,longitude: longitude}
+        })
+    }
     return(
         <SafeAreaView style = {styles.safeContainer}>
             <StatusBar barStyle="light-content" backgroundColor={colors.primary} />
-            
-            <ScrollView style = {styles.scrollView} showsVerticalScrollIndicator={false}>
-                {postList.map((post) => {
+            <Modal
+                transparent={true}
+                visible={instructtion}
+                animationType="fade"
+                onRequestClose={() => setInstruction(false)}
+            >
+            <View style={styles.instructionOverlay}>
+                <View style={styles.instructionBox}>
+                <Text style={styles.instructionTitle}>📘 Instruction Guide</Text>
+
+                <View style={styles.instructionSection}>
+                    <Text style={styles.instructionItem}>
+                    ➕ <Text style={styles.highlight}>“+” Button</Text> — Upload a photo and locate the damage on the map.
+                    </Text>
+                    <Text style={styles.instructionItem}>
+                    📷 <Text style={styles.highlight}>Camera Button</Text> — Take a photo of the damage (auto-geotagged).
+                    </Text>
+                </View>
+
+                <View style={styles.instructionNoteBox}>
+                    <Text style={styles.instructionNoteTitle}>💡 Additional Note</Text>
+                    <Text style={styles.instructionNote}>
+                    If the detected damage type is incorrect, press <Text style={styles.highlight}>“No”</Text> to go to the User Feedback page.
+                    </Text>
+                </View>
+
+                <TouchableOpacity
+                    style={styles.instructionButton}
+                    onPress={() => setInstruction(false)}
+                >
+                    <Text style={styles.instructionButtonText}>Got it!</Text>
+                </TouchableOpacity>
+                </View>
+            </View>
+            </Modal>
+            <ScrollView 
+            style = {styles.scrollView}
+            contentContainerStyle = {{paddingBottom: 120}}
+            showsVerticalScrollIndicator={false}>
+                {post.map((post) => {
                     return (
                         <TouchableOpacity
                             style={styles.postBox}
                             key = {post.id}
-                            onPress={() => navigation.navigate("Map", { mode: 'viewing' })}
+                            onPress={() => maplocation(post.id,post.latitude,post.longitude)}
                             activeOpacity={0.8}
                         >
                             <View style={styles.imageContainer}>
                                 <Image 
-                                    source = {{uri:'https://res.cloudinary.com/dp2eydevh/image/upload/User_upload/25137941-5e19-4bda-9ce7-49033157f39b.jpg.jpg'}}
+                                    source = {{uri:post.image_path}}
                                     style={styles.postImage}
                                 />
-                                <TouchableOpacity
+                                {role === "Admin" ? (
+                                    <TouchableOpacity
                                     style={[
                                         styles.statusDropdown,
-                                        (postStatuses[post.id] || post.Status) === 'Complete' && styles.statusDropdownComplete
+                                        (post[post.id] || post.status) === 'Complete' && styles.statusDropdownComplete
                                     ]}
                                     onPress={() => toggleDropdown(post.id)}
                                 >
                                     <Text style={[
                                         styles.statusText,
-                                        (postStatuses[post.id] || post.Status) === 'Complete' && styles.statusTextComplete
-                                    ]}>{postStatuses[post.id] || post.Status}</Text>
+                                        (post[post.id] || post.status) === 'Complete' && styles.statusTextComplete
+                                    ]}>{post[post.id] || post.status}</Text>
                                     <Text style={[
                                         styles.dropdownArrow,
-                                        (postStatuses[post.id] || post.Status) === 'Complete' && styles.dropdownArrowComplete
+                                        (post[post.id] || post.status) === 'Complete' && styles.dropdownArrowComplete
                                     ]}>▼</Text>
                                 </TouchableOpacity>
+                                ):(
+                                    <Text style={[
+                                        styles.statusDropdown,
+                                        (post[post.id] || post.status) === 'Complete' && styles.statusDropdownComplete
+                                    ]}>{post[post.id] || post.status}</Text>
+                                )}
                             </View>
                             
                             <View style={styles.postContent}>
-                                <Text style={styles.damageType}>Damage Type: {post.name}</Text>
-                                <Text style={styles.recommendation}>Recommendation: {post.Recommendation}</Text>
-                                <Text style={styles.possibleCause}>Possible Cause: {post.Possible}</Text>
+                               {role === "Admin" ? (
+                                <>
+                                    <Text style={styles.damageType}>Damage Type: {post.Severity_Damage}</Text>
+                                    <Text style={styles.recommendation}>Severity: {post.Severity}</Text>
+
+                                    <Text style={styles.recommendation}>
+                                        Recommendation Repair:
+                                        {Array.isArray(JSON.parse(post.recommendation_repair)) &&
+                                            JSON.parse(post.recommendation_repair).map((item, index) => (
+                                                <Text key={index} style={styles.recommendation}> {item}, </Text>
+                                            ))}
+                                    </Text>
+
+                                    <Text style={styles.recommendation}>
+                                        Possible Effect:
+                                        {Array.isArray(JSON.parse(post.possible_cause)) &&
+                                            JSON.parse(post.possible_cause).map((item, index) => (
+                                                <Text key={index} style={styles.recommendation}> {item}, </Text>
+                                            ))}
+                                    </Text>
+                                        <TouchableOpacity
+                                            style={styles.submitButton}
+                                            onPress={() => 
+                                                {
+                                                    setpostdelete(post.id)
+                                                    setmodelConfirmation(true)
+                                                }
+                                            }
+                                        >
+                                            <Text style={styles.submitButtonText}>Delete</Text>
+                                        </TouchableOpacity>
+                                </>
+                            ) : (
+                                <>
+                                    <Text style={styles.damageType}>Damage Type: {post.Severity_Damage}</Text>
+                                    <Text style={styles.recommendation}>Severity: {post.Severity}</Text>
+
+                                    <Text style={styles.recommendation}>
+                                        Recommendation Repair:
+                                        {Array.isArray(JSON.parse(post.recommendation_repair)) &&
+                                            JSON.parse(post.recommendation_repair).map((item, index) => (
+                                                <Text key={index} style={styles.recommendation}> {item}, </Text>
+                                            ))}
+                                    </Text>
+
+                                    <Text style={styles.recommendation}>
+                                        Possible Cause:
+                                        {Array.isArray(JSON.parse(post.possible_cause)) &&
+                                            JSON.parse(post.possible_cause).map((item, index) => (
+                                                <Text key={index} style={styles.recommendation}> {item}, </Text>
+                                            ))}
+                                    </Text>
+                                </>
+                            )}
+
+                                
                             </View>
                         </TouchableOpacity>
                     );
@@ -103,13 +258,13 @@ export default function HomeScreen( {navigation}){
                     <View style={styles.dropdownOptions}>
                         <TouchableOpacity
                             style={styles.dropdownOption}
-                            onPress={() => handleStatusChange(dropdownVisible, 'In Progress')}
+                            onPress={() => handleStatusChange(dropdownVisible,'In Progress')}
                         >
                             <Text style={styles.dropdownOptionText}>In Progress</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={styles.dropdownOption}
-                            onPress={() => handleStatusChange(dropdownVisible, 'Complete')}
+                            onPress={() => handleStatusChange(dropdownVisible,'Complete')}
                         >
                             <Text style={styles.dropdownOptionText}>Complete</Text>
                         </TouchableOpacity>
@@ -117,6 +272,33 @@ export default function HomeScreen( {navigation}){
                 </TouchableOpacity>
             </Modal>
 
+            <Modal
+                visible={modelConfirmation}
+                transparent={true} // Makes the background slightly dark
+                onRequestClose={() => setmodelConfirmation(false)}
+                animationType="slide"
+                >
+                <View style={styles.modalBackground}>
+                    <View style={styles.modalContainer}>
+                    <Text style={styles.modalTitle}>Are you sure you want to delete this post?</Text>
+                        <View style={styles.buttonContainer}>
+                            <TouchableOpacity
+                            style={[styles.button, styles.yesButton]}
+                            onPress={() => deleting_post(postdelete,true)}
+                            >
+                            <Text style={styles.buttonText}>Yes</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                            style={[styles.button, styles.noButton]}
+                            onPress={() => deleting_post(postdelete,false)}
+                            >
+                            <Text style={styles.buttonText}>No</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
             {/* Upload Button - Upper Left Corner */}
             <TouchableOpacity
                 style={styles.uploadButtonFloating}
@@ -130,7 +312,7 @@ export default function HomeScreen( {navigation}){
                 {/* Logout Button - Bottom Left (Icon Only) */}
                 <TouchableOpacity
                     style={styles.logoutButton}
-                    onPress={() => navigation.navigate("LogIn")}
+                    onPress={() => logout()}
                 >
                     <Text style={styles.logoutButtonText}>{"<"}</Text>
                 </TouchableOpacity>
@@ -369,4 +551,151 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontWeight: '600',
     },
+        submitSection: {
+        marginTop: 20,
+        marginBottom: 30,
+    },
+    submitButton: {
+        backgroundColor: 'red',
+        borderRadius: 15,
+        paddingVertical: 18,
+        alignItems: 'center',
+        shadowColor: colors.primaryLight,
+        shadowOffset: {
+            width: 0,
+            height: 4,
+        },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+        elevation: 6,
+    },
+    submitButtonText: {
+        color: colors.surface,
+        fontSize: 18,
+        fontWeight: '600',
+    },
+    modalBackground: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        backgroundColor: 'rgba(0,0,0,0.5)', // semi-transparent background
+    },
+    modalContainer: {
+        width: 300,
+        padding: 20,
+        borderRadius: 10,
+        backgroundColor: '#fff',
+        alignItems: 'center',
+    },
+    modalTitle: {
+        fontSize: 16,
+        fontWeight: 'bold',
+        marginBottom: 20,
+        textAlign: 'center',
+    },
+    buttonContainer: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        width: '100%',
+    },
+    button: {
+        flex: 1,
+        marginHorizontal: 5,
+        paddingVertical: 10,
+        borderRadius: 5,
+        alignItems: 'center',
+    },
+    yesButton: {
+        backgroundColor: 'red',
+    },
+    noButton: {
+        backgroundColor: 'gray',
+    },
+    buttonText: {
+        color: 'white',
+        fontWeight: 'bold',
+    },
+    instructionOverlay: {
+  flex: 1,
+  justifyContent: "center",
+  alignItems: "center",
+  backgroundColor: "rgba(0, 0, 0, 0.6)",
+  paddingHorizontal: 20,
+},
+
+instructionBox: {
+  width: "90%",
+  backgroundColor: "#fff",
+  borderRadius: 20,
+  padding: 25,
+  alignItems: "flex-start",
+  shadowColor: "#000",
+  shadowOpacity: 0.3,
+  shadowRadius: 10,
+  shadowOffset: { width: 0, height: 4 },
+  elevation: 8,
+},
+
+instructionTitle: {
+  fontSize: 20,
+  fontWeight: "bold",
+  color: colors.primary,
+  alignSelf: "center",
+  marginBottom: 15,
+},
+
+instructionSection: {
+  marginBottom: 20,
+},
+
+instructionItem: {
+  fontSize: 15,
+  color: colors.text,
+  marginBottom: 10,
+  lineHeight: 22,
+},
+
+highlight: {
+  fontWeight: "bold",
+  color: colors.secondary,
+},
+
+instructionNoteBox: {
+  backgroundColor: colors.primaryLight,
+  borderRadius: 12,
+  padding: 15,
+  marginBottom: 20,
+},
+
+instructionNoteTitle: {
+  fontWeight: "bold",
+  color: "#fff",
+  marginBottom: 5,
+  fontSize: 15,
+},
+instructionNote: {
+  color: "#fff",
+  fontSize: 14,
+  lineHeight: 20,
+},
+
+instructionButton: {
+  backgroundColor: colors.primary,
+  borderRadius: 10,
+  alignSelf: "center",
+  paddingVertical: 10,
+  paddingHorizontal: 30,
+  shadowColor: colors.primary,
+  shadowOffset: { width: 0, height: 3 },
+  shadowOpacity: 0.3,
+  shadowRadius: 6,
+  elevation: 5,
+},
+
+instructionButtonText: {
+  color: "#fff",
+  fontWeight: "bold",
+  fontSize: 16,
+},
+
 })

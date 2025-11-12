@@ -1,49 +1,118 @@
-import { View, Text, StyleSheet, Button, Modal, Pressable, Switch, TextInput, TouchableOpacity} from "react-native";
+import { View, Text, StyleSheet, Button, Modal, Pressable, Switch, TextInput, TouchableOpacity, Image} from "react-native";
 import { useState, useEffect } from 'react';
 import * as Location from 'expo-location';
 import Box from "../components/Box"
 import CameraScreen from "../components/Camera_screen"
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as FileSystem from 'expo-file-system';
 import { colors } from '../colors';
 
 const Seperator = () => <View style = {styles.seperator}/>;
 
 export default function Camera({navigation}){
     const [isModalVisible, setIsModalVisible] = useState(false);
-    const [predicted, setpredicted] = useState({});
-    const formdata = new FormData()
+    const [predicted, setpredicted] = useState();
+    const [confidencescore, setConfidencescore] = useState(0);
+    const [severity,setSeverity] = useState("");
+    const [severityscore, setSeverityscore] = useState(0);
+    const predictionformdata = new FormData()
     //For geolocation variable:
     const [location, setLocation] = useState(null);
     const [errorMsg, setErrorMsg] = useState(null);
-
     //for storing in the database
     const [latitude,setlatitude] = useState();
     const [longitude, setlongitude] = useState();
     const [photolink,setPhotolink] = useState();
+    const [filename_link,setFilename] = useState();
+    //for highlights image
+    const [highlightimage,sethighlightimage] = useState();
+    const get_highlights_image = async(image_url)=>{
+        console.log("Sample1")
+        const base64Image = await FileSystem.readAsStringAsync(image_url, {
+            encoding: FileSystem.EncodingType.Base64,
+        });
+        // console.log(base64Image)
+        // console.log('sample2')
+        const response = await fetch('https://serverless.roboflow.com/projects-lkhtb/workflows/detect-count-and-visualize', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                api_key: 'DWFToNzm6BYOFx31CvMx',
+                inputs: {
+                    image: {
+                        type: "base64",
+                        value: base64Image
+                    }
+                }
+            })
+        });
+        console.log('sample3')
+        const result = await response.json();
+        sethighlightimage(result.outputs[0].output_image.value);
+        // console.log(result)
+        // console.log(result);
+        console.log('done')
+    }
 
     //if the predictions is invalid
     const get_all_information = async()=>{
+        try{
+            //Creating a temp file
+            const temppath = FileSystem.documentDirectory + filename_link;
 
+            //Copying
+            await FileSystem.copyAsync({
+                from: photolink,
+                to: temppath,
+            });
+            const token = await AsyncStorage.getItem('jwt');
+
+            navigation.navigate("Confirmation",{
+                token,
+                temppath,
+                filename_link,
+                longitude,
+                latitude,
+            });
+            // Reset all relevant state
+            setPhotolink(null);
+            setFilename(null);
+            setpredicted(null);
+            setConfidencescore(0);
+            setSeverity("");
+            setSeverityscore(0);
+            sethighlightimage(null);
+            setIsModalVisible(false)
+            // Clear the FormData if needed
+            predictionformdata.delete?.('image'); // safe if FormData supports 
+        }catch(err){
+            console.log(err)
+        }
     }
-
     //If the predictions is correct sending it to the database
     const post_database_data = async()=>{
-
-        const split_photo = photolink.split('/');
-        const filename = split_photo[split_photo.length-1];
-        formdata.append('image',
-           {
-            uri: photolink,
-            name:filename,
-            type:'image/jpg'
-           }
-        )
-
-        formdata.append('result',predicted.result)
+        console.log('something')
+        const formdata = new FormData()
+        console.log('Formdata Created!')
+        // formdata.append('user_id',decoded_user_id.user_id);
+        const token = await AsyncStorage.getItem('jwt')
+        formdata.append('token',token)
+        formdata.append('result',predicted)
+        formdata.append('severity',severity)
         formdata.append('longitude',longitude)
         formdata.append('latitude',latitude)
+        formdata.append('image',
+             {
+                uri: photolink,
+                name: filename_link,
+                type:'image/jpg'
+           }
+        )
         console.log(formdata)
         try{
-            const response = await fetch('http://192.168.82.213:5000/api/store_the_post',
+            const response = await fetch('https://thesisprojectbackendserver-production.up.railway.app/api/store_the_post',
             {
                 method:'POST',
                 body:formdata
@@ -54,6 +123,18 @@ export default function Camera({navigation}){
         }catch(error){
             console.log(error)
         }
+        // Reset all relevant state
+        setPhotolink(null);
+        setFilename(null);
+        setpredicted(null);
+        setConfidencescore(0);
+        setSeverity("");
+        setSeverityscore(0);
+        sethighlightimage(null);
+
+        // Clear the FormData if needed
+        predictionformdata.delete?.('image'); // safe if FormData supports 
+        setIsModalVisible(false)
         navigation.navigate("Home")
     }
     //Getting the location
@@ -69,46 +150,51 @@ export default function Camera({navigation}){
     }
     //Getting the Predictions
     const get_predictions = () =>{
-        fetch('http://192.168.198.213:5000/api/get_predictions',
+        fetch('https://thesisprojectbackendserver-production.up.railway.app/api/get_predictions',
             {
                 method:'POST',
                 headers:{
                     'Content-Type': 'multipart/form-data',
                 },
-                body:formdata,
+                body:predictionformdata,
             }
         )
         .then(response => response.json())
         .then(json =>{
-            setpredicted(json)
+            setpredicted(json.result);
+            setConfidencescore(json.score);
+            setSeverity(json.severity);
+            setSeverityscore(json.severity_score)
         })
         .catch(error =>{
             console.log(error)
         })
-    }
 
+    }
     //This handles the predictions with geolocaiton
     //User take pic
     const handlePhotoTaken = async(photo) => {
         //Confirmation Button
-        setIsModalVisible(true);
         const photo_link = photo.uri;
         setPhotolink(photo_link);
         const split_photo = photo_link.split('/');
         const filename = split_photo[split_photo.length-1];
+        setFilename(filename);
         console.log(filename)
-        formdata.append('image',
+
+        predictionformdata.append('image',
            {
             uri: photo.uri,
             name:filename,
             type:'image/jpg'
            }
         )
-        get_predictions();
-        await get_geolocation();
-      };
-    
 
+        await get_predictions();
+        get_highlights_image(photo_link);
+        await get_geolocation();
+        setIsModalVisible(true);
+      };
     useEffect(() => {
         async function getCurrentLocation() {
             let { status } = await Location.requestForegroundPermissionsAsync();
@@ -117,14 +203,12 @@ export default function Camera({navigation}){
               return;
             }
           }
-      
+        //   console.log(highlightimage)
         getCurrentLocation();
-        console.log(location)
     },[]);
     return(
     <View style={{ flex: 1 }}>
       <CameraScreen onPhotoTaken={handlePhotoTaken}/>
-
         {/*Modal for the prediction*/}
     <Modal 
         visible={isModalVisible}
@@ -133,13 +217,22 @@ export default function Camera({navigation}){
         <View style = {styles.modalContainer}>
             <View style = {styles.popUp}>
                 <View style = {styles.popUpElements}>
-                    <View style = {styles.pictureBox}></View>
-                    
+                    <View style = {styles.pictureBox}>
+                        {highlightimage ? (
+                            <Image
+                            source={{ uri:`data:image/jpeg;base64,${highlightimage}`}}
+                            style={styles.pictureBox}
+                            resizeMode="contain"
+                            />
+                        ) : (
+                            <Text style = {styles.pictureBox}>Loading image...</Text> // optional placeholder
+                        )}
+                    </View>
                     <View style={styles.predictionContainer}>
-                        <Text style = {styles.modelTitle}>Prediction: {predicted.result}</Text>
-                        <Text style = {styles.modelSubtitle}>Confidence: {predicted.result}</Text>
-                        <Text style = {styles.modelSubtitle}>Severity: {predicted.result}</Text>
-                        <Text style = {styles.modelSubtitle}>Cost of repair: {predicted.result}</Text>
+                        <Text style = {styles.modelTitle}>Prediction: {predicted}</Text>
+                        <Text style = {styles.modelSubtitle}>Severity: {severity}</Text>
+                        <Text style={styles.modelSubtitle}>Severity Score: {Math.round(severityscore)}%</Text>
+                        <Text style={styles.modelSubtitle}>Confidence: {Math.round(confidencescore)}%</Text>
                     </View>
                     
                     <Text style = {styles.confirmationText}>Is the Prediction Correct?</Text>
@@ -160,11 +253,34 @@ export default function Camera({navigation}){
                     <TouchableOpacity
                         style={[styles.confirmButton, styles.noButton]}
                         onPress={() => 
-                            navigation.navigate("Confirmation")}
+                            get_all_information()}
                     >
                         <Text style={styles.confirmButtonText}>✗ No</Text>
                     </TouchableOpacity>
                 </View>
+                 <TouchableOpacity
+                        style={[styles.retakebutton]}
+                        onPress={() => 
+                        {
+                            // Reset all relevant state
+                            setPhotolink(null);
+                            setFilename(null);
+                            setpredicted(null);
+                            setConfidencescore(0);
+                            setSeverity("");
+                            setSeverityscore(0);
+                            sethighlightimage(null);
+
+                            // Clear the FormData if needed
+                            predictionformdata.delete?.('image'); // safe if FormData supports delete
+
+                            // Close the modal
+                            setIsModalVisible(false);
+                        }
+                        }
+                    >
+                        <Text style={styles.confirmButtonText}>Retake Photo</Text>
+                </TouchableOpacity>
             </View>
         </View>
         </Modal>
@@ -306,4 +422,33 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '600',
     },
+    modalImage: {
+        width: 300,
+        height: 300,
+        borderRadius: 8,
+    },
+    confirmationText_retake:{
+        color: '#fff',          // white text
+        fontSize: 16,           // slightly bigger
+        fontWeight: '700',      // bolder for emphasis
+        textAlign: 'center',
+    },
+    retake: {
+        backgroundColor: 'blue'
+    },
+    retakebutton: {
+        flex: 1,
+        paddingVertical: 15,
+        paddingHorizontal: 10,
+        borderRadius: 15,
+        marginHorizontal: 20,
+        marginVertical: 65,      // reduced to fit nicely under the other buttons
+        alignItems: 'center',
+        backgroundColor: '#007BFF', // blue color
+        shadowColor: colors.primary,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 6,
+        elevation: 4,
+    }
 })
